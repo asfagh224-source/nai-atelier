@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile, cp } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, cp, chmod } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,7 +120,7 @@ function command(executable, args, options = {}) {
 command('npx', ['cap','sync','android'], { env: {...process.env,ATELIER_ANDROID_DEBUG:release?'0':'1'} });
 if (!process.argv.includes('--web-only')) {
   const sdk = process.env.ANDROID_HOME || path.join(stage,'sdk');
-  const java = process.env.JAVA_HOME || 'C:\\Program Files\\Zulu\\zulu-21';
+  const javaHome = process.env.JAVA_HOME || 'C:\\Program Files\\Zulu\\zulu-21';
   if(release){
     const keyfile=path.join(stage,'atelier-release.jks'),properties=path.join(stage,'signing.properties');
     try{await readFile(keyfile);await readFile(properties);}catch(error){
@@ -128,10 +128,12 @@ if (!process.argv.includes('--web-only')) {
       // 首次生成后持续复用同一签名；两文件须一并备份，均不进入源码或 APK。
       const existing=await readFile(keyfile).then(()=>true,()=>false);if(existing)throw new Error('发布签名密码文件缺失，请恢复 .android-build/signing.properties');
       const password=randomBytes(32).toString('hex');await writeFile(properties,'password='+password+'\n',{mode:0o600}); // secret-scan: allow — password= 是属性键，密码仅由随机数生成
-      command(path.join(java,'bin/keytool.exe'),['-genkeypair','-keystore',keyfile,'-storepass',password,'-keypass',password,'-alias','atelier','-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=NAI Atelier'],{shell:false});
+      command(path.join(javaHome,'bin',process.platform === 'win32' ? 'keytool.exe' : 'keytool'),['-genkeypair','-keystore',keyfile,'-storepass',password,'-keypass',password,'-alias','atelier','-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=NAI Atelier'],{shell:false});
     }
   }
-  command(path.join(root,'android/gradlew.bat'), ['-p','android', release?':app:assembleRelease':':app:assembleDebug'], { env: { ...process.env, ANDROID_HOME: sdk, JAVA_HOME: java } });
+  const gradleWrapper = path.join(root, 'android', process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
+  if (process.platform !== 'win32') await chmod(gradleWrapper, 0o755);
+  command(gradleWrapper, [release?':app:assembleRelease':':app:assembleDebug'], { env: { ...process.env, ANDROID_HOME: sdk, JAVA_HOME: javaHome } });
   await mkdir(path.join(root,'release'),{recursive:true});
   const kind=release?'release':'debug';
   await cp(path.join(root,`android/app/build/outputs/apk/${kind}/app-${kind}.apk`), path.join(root,'release',`NAI-Atelier-${version}-android-${release?'arm64':'debug'}.apk`));
